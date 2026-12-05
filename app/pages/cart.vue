@@ -29,8 +29,8 @@ useSeoMeta({
 
         <!-- Order Summary Sidebar -->
         <div class="lg:col-span-1">
-          <div class="cart-panel sticky top-24 bg-white rounded-lg shadow-md p-6 border border-gray-200">
-            <h2 class="text-xl font-semibold text-gray-900 mb-4">{{ $t('shop.orderSummary') }}</h2>
+          <div class="cart-panel shock-glass-panel sticky top-24 rounded-lg shadow-md p-6">
+            <h2 class="text-xl font-semibold shock-glow-heading mb-4">{{ $t('shop.orderSummary') }}</h2>
 
             <div class="space-y-3 mb-6">
               <div class="flex justify-between text-gray-700">
