@@ -20,7 +20,9 @@ const attrValues = ref<ProductAttributeInput[]>([]);
 // NEW: holds fully-resolved related products, fetched separately after initial render
 const relatedProducts = ref<{ nodes: any[] } | null>(null);
 
-const productLoadError = error.value ? getErrorMessage(error.value) || `We couldn't load "${slug}" right now. Please refresh and try again.` : t('shop.productNotFound');
+// getErrorMessage also handles session-reset errors; the raw message (it can contain the whole GraphQL query) is logged, never shown.
+if (error.value) console.error(getErrorMessage(error.value));
+const productLoadError = t('shop.productNotFound');
 
 const normalizeMatchToken = (value?: string | null): string =>
   (value ?? '')
@@ -203,11 +205,42 @@ const selectProductInput = computed<AddToCartInput>(() => {
   return input;
 });
 
+const { trackViewContent, trackAddToCart } = useAnalyticsEvents();
+
+// Price fields are formatted strings (e.g. "19,99 €"); rawPrice already reflects the current
+// effective price (sale or regular), falling back to rawSalePrice/rawRegularPrice for safety.
+// Variable-product price ranges come through as "10,20" — take the lower bound in that case.
+const toNumericPrice = (target: ProductDetail | Variation): number => {
+  const raw = target.rawPrice ?? target.rawSalePrice ?? target.rawRegularPrice ?? '0';
+  const parsed = Number.parseFloat(String(raw).split(',')[0] ?? '0');
+  return Number.isFinite(parsed) ? parsed : 0;
+};
+
 const handleAddToCart = (): void => {
   if (!product.value) return;
   if (unselectedAttributes.value.length > 0) return;
+
+  trackAddToCart({
+    id: String(displayProduct.value.databaseId ?? product.value.databaseId ?? ''),
+    name: product.value.name,
+    price: toNumericPrice(displayProduct.value),
+    quantity: quantity.value,
+  });
+
   void addToCart(selectProductInput.value, { product: product.value, variation: activeVariation.value });
 };
+
+// ViewContent fires once per product page load. It uses the same ID as AddToCart (the variation
+// ID when a variation is preselected via the URL, otherwise the product ID).
+onMounted(() => {
+  if (!product.value) return;
+  trackViewContent({
+    id: String(displayProduct.value.databaseId ?? product.value.databaseId ?? ''),
+    name: product.value.name,
+    price: toNumericPrice(displayProduct.value),
+    quantity: 1,
+  });
+});
 
 const updateSelectedVariations = (variations: VariationAttribute[]): void => {
   if (!product.value?.variations) return;

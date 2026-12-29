@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { OrderStatusEnum } from '#gql/default';
 import type { Order } from '#types/gql';
+import { getTrackablePurchase, hasPurchaseBeenTracked, markPurchaseTracked } from '../utils/purchaseTracking';
 
 const { query, params, name } = useRoute();
 const { formatDate, getErrorMessage } = useHelpers();
@@ -68,6 +69,18 @@ onBeforeMount(() => {
   if (shouldCloseChildWindow) window.close();
 });
 
+const MAX_PENDING_REFETCHES = 5;
+let statusRefetchTimer: ReturnType<typeof setTimeout> | undefined;
+
+// PayPal confirms payment via webhook, which can take longer than one delay; keep re-checking
+// (bounded) while the order is still pending so a confirmed payment is still picked up.
+const scheduleStatusRefetch = (attempt = 1) => {
+  statusRefetchTimer = setTimeout(async () => {
+    await getOrder();
+    if (attempt < MAX_PENDING_REFETCHES && order.value?.status === OrderStatusEnum.Pending) scheduleStatusRefetch(attempt + 1);
+  }, delayLength);
+};
+
 onMounted(async () => {
   await getOrder();
 
@@ -80,12 +93,12 @@ onMounted(async () => {
    * The length of the delay might need to be adjusted depending on your server.
    */
 
-  if (isCheckoutPage.value && fetchDelay.value && orderIsNotCompleted.value) {
-    setTimeout(() => {
-      getOrder();
-    }, delayLength);
+  if (isCheckoutPage.value && ((fetchDelay.value && orderIsNotCompleted.value) || order.value?.status === OrderStatusEnum.Pending)) {
+    scheduleStatusRefetch();
   }
 });
+
+onBeforeUnmount(() => clearTimeout(statusRefetchTimer));
 
 watch(
   () => cart.value,
@@ -113,6 +126,33 @@ async function getOrder() {
   }
   isLoaded.value = true;
 }
+
+const { trackPurchase } = useAnalyticsEvents();
+const { hasAnalyticsConsent } = useCookieConsent();
+let purchaseTracked = false;
+
+// Report the purchase only once WooCommerce has confirmed payment (Processing/Completed) and the
+// order has a real total. Pending/On-hold/Failed/Cancelled orders and the partial order saved at
+// checkout (no rawTotal) are skipped, and the once-per-order guard is only consumed after the event
+// is actually sent, so a skipped or consent-blocked attempt never prevents a later valid one.
+const tryTrackPurchase = () => {
+  if (!import.meta.client || purchaseTracked || !isCheckoutPage.value) return;
+
+  const purchase = getTrackablePurchase(order.value);
+  if (!purchase) return;
+
+  if (hasPurchaseBeenTracked(window.localStorage, purchase.transactionId)) {
+    purchaseTracked = true;
+    return;
+  }
+
+  if (!trackPurchase(purchase.transactionId, purchase.items, purchase.value)) return;
+
+  purchaseTracked = true;
+  markPurchaseTracked(window.localStorage, purchase.transactionId);
+};
+
+watch([order, hasAnalyticsConsent], tryTrackPurchase, { immediate: true });
 
 const refreshOrder = async () => {
   isLoaded.value = false;
