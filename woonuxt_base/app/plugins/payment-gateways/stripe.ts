@@ -167,11 +167,6 @@ export default defineNuxtPlugin(() => {
 
     const customerId = stripeCustomerId.value;
 
-    // Without a Stripe customer the card form runs in deferred mode: its amount is updated in place
-    // (keeping what the shopper typed) and the PaymentIntent is created at pay time, from the cart
-    // as it is then. Only customer-bound intents must exist up front.
-    if (!customerId) return;
-
     const requestId = ++intentRequestId;
     const requestedAmount = stripeAmount.value;
 
